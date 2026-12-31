@@ -1,0 +1,287 @@
+第三方软件声明 / THIRD-PARTY NOTICES
+Zaya Astro Reader
+
+本清单依据本项目的本地安装包、锁文件、静态资源及现有静态输出整理。
+路径相对于发布站点根目录；例如 zaya/LICENSE 在源码中为 public/zaya/LICENSE。
+请随发布包保留本文件、下列许可文件以及各文件中的原始声明。各项许可仅适用于
+相应材料，不构成对整站、示例文档或所有嵌入组件的授权或合规结论。
+
+1. 浏览器端 JavaScript / Client-side JavaScript
+================================================
+
+React 19.3.1 (react，包括 JSX runtime)、React DOM 19.3.1 (react-dom)
+及 scheduler 0.28.0 的代码随 _astro/ 下的客户端模块分发。三个安装包的
+LICENSE 相同，全文合列如下：
+
+MIT License
+
+Copyright (c) Meta Platforms, Inc. and affiliates.
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+Astro 7.5.5 (astro) 与 @astrojs/react 7.1.11 也参与构建。实际发给浏览器的
+部分包括 index.html 内联的 @astrojs/runtime 0.1.7 的 client:only 指令和
+astro-island 脚本，以及 @astrojs/react 客户端入口转出的 @astrojs/react-renderer
+0.1.6 的 React 挂载代码。四个安装包的 LICENSE 相同，全文合列如下。保留其中
+的 SvelteKit 和 Vite 来源声明，不表示这两个工具整体随站点分发。
+
+MIT License
+
+Copyright (c) 2021 Fred K. Schott
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+"""
+This license applies to parts of the `packages/create-astro` and `packages/astro` subdirectories originating from the https://github.com/sveltejs/kit repository:
+
+Copyright (c) 2020 [these people](https://github.com/sveltejs/kit/graphs/contributors)
+
+Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+"""
+
+"""
+This license applies to parts of the `packages/create-astro` and `packages/astro` subdirectories originating from the https://github.com/vitejs/vite repository:
+
+MIT License
+
+Copyright (c) 2019-present, Yuxi (Evan) You and Vite contributors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+"""
+
+2. 生成代码与构建工具 / Generated helpers and build tools
+=========================================================
+
+内联的 astro-island 脚本含有 “@babel/helpers - typeof” 标记。未找到独立安装的
+@babel/helpers，无法从本地确认生成该片段的具体版本。下列声明与 Babel 仓库
+https://github.com/babel/babel/blob/v7.26.0/LICENSE 的文本一致，供保留 Babel
+署名；该链接不是对实际 helper 版本的认定。
+
+MIT License
+
+Copyright (c) 2014-present Sebastian McKenzie and other contributors
+
+Permission is hereby granted, free of charge, to any person obtaining
+a copy of this software and associated documentation files (the
+"Software"), to deal in the Software without restriction, including
+without limitation the rights to use, copy, modify, merge, publish,
+distribute, sublicense, and/or sell copies of the Software, and to
+permit persons to whom the Software is furnished to do so, subject to
+the following conditions:
+
+The above copyright notice and this permission notice shall be
+included in all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
+NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE
+LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
+WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+Vite、Rolldown、Astro 构建命令和 React 类型声明属于构建或开发工具，静态站点
+不分发整个工具链。_astro/ 的 React 模块含有 CommonJS 包装函数，现有产物未附
+可将该函数精确归源的源码映射。谨慎保留下列本地 Vite、Rolldown 及 Rolldown
+所列上游代码的署名和共同的 MIT 条款，不据此断定各工具的代码都进入了该函数。
+
+Vite (LICENSE.md):
+Copyright (c) 2019-present, VoidZero Inc. and Vite contributors
+
+Rolldown (LICENSE):
+Copyright (c) 2024-present VoidZero Inc. & Contributors
+
+Rolldown (THIRD-PARTY-LICENSE, Rollup and Evan Wallace notices):
+Copyright (c) 2017 [these people](https://github.com/rollup/rollup/graphs/contributors)
+Copyright (c) 2020 Evan Wallace
+
+MIT License
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+3. 随站点提供的文件 / Redistributed files
+=========================================
+
+以下路径指向随资源保留的完整许可文本。即使资源仅按需加载，也应保留相应声明。
+
+Zaya 阅读引擎 (zaya/engine-next/，JavaScript 和 CSS)
+  zaya/LICENSE — The MIT License (MIT)
+  Copyright (c) 2024 ibra-kdbra
+  来源：Zaya 7.5.2，随附引擎文件与下列提交逐文件核对一致。
+  https://github.com/ibra-kdbra/Zaya/tree/b21380f07c686b5bc9b4273fb222360305324f37
+  不应将该许可推及独立的 vendor 组件或阅读器加载的文档。
+
+原生界面标识与字体 / Native UI assets
+  zaya/assets/zaya.svg — 来自上述 Zaya 提交，仓库许可见 zaya/LICENSE。
+  zaya/vendor/css/fonts.css — 同一提交中的本地字体声明。
+  zaya/vendor/fonts/plex/ — IBM Plex Sans 和 IBM Plex Mono 的拉丁字符子集。
+  Copyright 2019 IBM Corp. All rights reserved.
+  SIL Open Font License 1.1，完整文本见 zaya/vendor/fonts/plex/LICENSE.txt。
+
+PDF.js 4.10.38 (zaya/vendor/pdfjs/pdf.min.mjs 和 pdf.worker.min.mjs)
+  zaya/vendor/pdfjs/LICENSE — Apache License, Version 2.0
+  Copyright 2024 Mozilla Foundation
+  两个模块均含上游声明。再分发时请保留这些声明和许可；若修改文件，应显著
+  标明修改。若对应上游发行物附有适用的 NOTICE，也须按第 4 条保留相关内容。
+
+Adobe CMaps (zaya/vendor/pdfjs/cmaps/，168 个 .bcmap 文件)
+  zaya/vendor/pdfjs/cmaps/LICENSE — Adobe 的再分发条件与免责声明
+  Copyright 1990-2009 Adobe Systems Incorporated. All rights reserved.
+
+Foxit 标准字体 (zaya/vendor/pdfjs/standard_fonts/Foxit*.pfb，10 个文件)
+  zaya/vendor/pdfjs/standard_fonts/LICENSE_FOXIT — PDFium 三条款 BSD 许可
+  Copyright 2014 PDFium Authors. All rights reserved.
+
+Liberation Sans (zaya/vendor/pdfjs/standard_fonts/LiberationSans-*.ttf，4 个文件)
+  zaya/vendor/pdfjs/standard_fonts/LICENSE_LIBERATION — SIL Open Font License 1.1
+  Digitized data copyright (c) 2010 Google Corporation
+  with Reserved Font Arimo, Tinos and Cousine.
+  Copyright (c) 2012 Red Hat, Inc.
+  with Reserved Font Name Liberation.
+  修改或再分发字体时请遵守随附的保留字体名称等条件。
+
+Three.js r169 (zaya/vendor/three/three.module.min.js，按需加载的 WebGL 渲染依赖)
+  zaya/vendor/three/LICENSE — The MIT License
+  Copyright © 2010-2024 three.js authors
+
+samples/sample.pdf 与上述 Zaya 提交的 tests/fixtures/sample.pdf 一致，随附
+仓库许可见 zaya/LICENSE。用户自行打开的文档不在本软件声明的授权范围内。
+
+4. PDF.js 内嵌 JPEG 2000 解码器 / Embedded JPEG 2000 decoder
+============================================================
+
+本地 worker 中的 WebAssembly 载荷与 PDF.js v4.10.38 的 external/openjpeg/openjpeg.js
+所嵌载荷一致。授权说明：https://github.com/mozilla/pdf.js/blob/v4.10.38/external/openjpeg/README.md
+
+pdf.js.openjpeg — https://github.com/mozilla/pdf.js.openjpeg/blob/main/LICENSE
+
+Copyright (c) 2024, Mozilla Foundation
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are met:
+
+1. Redistributions of source code must retain the above copyright notice, this
+   list of conditions and the following disclaimer.
+
+2. Redistributions in binary form must reproduce the above copyright notice,
+   this list of conditions and the following disclaimer in the documentation
+   and/or other materials provided with the distribution.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE
+FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
+SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
+CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
+OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+OpenJPEG — https://github.com/uclouvain/openjpeg/blob/master/LICENSE
+
+The copyright in this software is being made available under the 2-clauses
+BSD License, included below. This software may be subject to other third
+party and contributor rights, including patent rights, and no such rights
+are granted under this license.
+
+Copyright (c) 2002-2014, Universite catholique de Louvain (UCL), Belgium
+Copyright (c) 2002-2014, Professor Benoit Macq
+Copyright (c) 2003-2014, Antonin Descampe
+Copyright (c) 2003-2009, Francois-Olivier Devaux
+Copyright (c) 2005, Herve Drolon, FreeImage Team
+Copyright (c) 2002-2003, Yannick Verschueren
+Copyright (c) 2001-2003, David Janssens
+Copyright (c) 2011-2012, Centre National d'Etudes Spatiales (CNES), France
+Copyright (c) 2012, CS Systemes d'Information, France
+
+All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions
+are met:
+1. Redistributions of source code must retain the above copyright
+   notice, this list of conditions and the following disclaimer.
+2. Redistributions in binary form must reproduce the above copyright
+   notice, this list of conditions and the following disclaimer in the
+   documentation and/or other materials provided with the distribution.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS `AS IS'
+AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+ARE DISCLAIMED.  IN NO EVENT SHALL THE COPYRIGHT OWNER OR CONTRIBUTORS BE
+LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR
+CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF
+SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS
+INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN
+CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
+ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
+POSSIBILITY OF SUCH DAMAGE.
