@@ -9,22 +9,164 @@
     "language": "en",
     "pdfPages": 25
   },
+  "interfaceLanguages": [
+    "en",
+    "zh-CN"
+  ],
   "pages": {
-    "zh": {
-      "lang": "zh-CN",
-      "path": "/xingji-catalog-preview/",
-      "href": "https://xjstarice-website.github.io/xingji-catalog-preview/",
-      "title": "星冀 2025 制冰机画册 | Zaya 阅读器",
-      "description": "在线翻阅星冀 2025 英文产品画册，查看制冰机型号、规格表与尺寸图。支持放大、书签和本地批注。",
-      "canonical": null
-    },
     "en": {
       "lang": "en",
       "path": "/xingji-catalog-preview/en/",
       "href": "https://xjstarice-website.github.io/xingji-catalog-preview/en/",
       "title": "Xingji Ice Maker Catalog 2025 | Zaya Reader",
-      "description": "Browse the 2025 Xingji ice maker catalog in English. View models, specifications and dimension drawings, zoom into details and save notes locally.",
+      "description": "Read the 2025 Xingji ice maker catalog in English. Page 7 specifications for the XJ-70A, XJ-80A/W and XJ-100A/W are available as text, including ice production, storage capacity and dimensions.",
       "canonical": null
     }
+  },
+  "specs": {
+    "en": [
+      {
+        "id": "XJ-70A",
+        "url": null,
+        "title": "XJ-70A Build in Bin Dice Ice Maker",
+        "excerpt": "Dice ice maker with 70 lb / 32 kg daily ice production, 30 lb / 13 kg storage capacity, and air-cooled operation.",
+        "rows": [
+          {
+            "label": "Refrigerant",
+            "value": "R404a"
+          },
+          {
+            "label": "Max. ice production per 24 h",
+            "value": "70 lb / 32 kg"
+          },
+          {
+            "label": "Storage capacity",
+            "value": "30 lb / 13 kg"
+          },
+          {
+            "label": "Voltage",
+            "value": "220 V"
+          },
+          {
+            "label": "Rated power",
+            "value": "360 W"
+          },
+          {
+            "label": "Dimensions L×D×H",
+            "value": "485 × 580 × 760 mm"
+          },
+          {
+            "label": "Adjustable leg height",
+            "value": "35 mm"
+          },
+          {
+            "label": "Ice dimensions",
+            "value": "22 × 22 × 22 mm"
+          },
+          {
+            "label": "Cooling type",
+            "value": "Air-cooled"
+          }
+        ]
+      },
+      {
+        "id": "XJ-80A/W",
+        "url": null,
+        "title": "XJ-80A/W Build in Bin Dice Ice Maker",
+        "excerpt": "Dice ice maker with 80 lb / 36 kg daily ice production, 33 lb / 15 kg storage capacity, and air-cooled or water-cooled operation.",
+        "rows": [
+          {
+            "label": "Refrigerant",
+            "value": "R404a"
+          },
+          {
+            "label": "Max. ice production per 24 h",
+            "value": "80 lb / 36 kg"
+          },
+          {
+            "label": "Storage capacity",
+            "value": "33 lb / 15 kg"
+          },
+          {
+            "label": "Voltage",
+            "value": "220 V"
+          },
+          {
+            "label": "Rated power",
+            "value": "390 W"
+          },
+          {
+            "label": "Dimensions L×D×H",
+            "value": "515 × 580 × 790 mm"
+          },
+          {
+            "label": "Adjustable leg height",
+            "value": "35 mm"
+          },
+          {
+            "label": "Ice dimensions",
+            "value": "22 × 22 × 22 mm"
+          },
+          {
+            "label": "Cooling type",
+            "value": "Air-cooled / Water-cooled"
+          }
+        ]
+      },
+      {
+        "id": "XJ-100A/W",
+        "url": null,
+        "title": "XJ-100A/W Build in Bin Dice Ice Maker",
+        "excerpt": "Dice ice maker with 100 lb / 45 kg daily ice production, 33 lb / 15 kg storage capacity, and air-cooled or water-cooled operation.",
+        "rows": [
+          {
+            "label": "Refrigerant",
+            "value": "R404a"
+          },
+          {
+            "label": "Max. ice production per 24 h",
+            "value": "100 lb / 45 kg"
+          },
+          {
+            "label": "Storage capacity",
+            "value": "33 lb / 15 kg"
+          },
+          {
+            "label": "Voltage",
+            "value": "220 V"
+          },
+          {
+            "label": "Rated power",
+            "value": "460 W"
+          },
+          {
+            "label": "Dimensions L×D×H",
+            "value": "515 × 580 × 790 mm"
+          },
+          {
+            "label": "Adjustable leg height",
+            "value": "35 mm"
+          },
+          {
+            "label": "Ice dimensions",
+            "value": "22 × 22 × 22 mm"
+          },
+          {
+            "label": "Cooling type",
+            "value": "Air-cooled / Water-cooled"
+          }
+        ]
+      }
+    ]
+  },
+  "organization": {
+    "name": "Xingji Ice",
+    "url": "https://star-ice.com/",
+    "logo": "https://media.star-ice.com/image/logo/favicon-96x96.png",
+    "sameAs": [
+      "https://star-ice.com/",
+      "https://www.facebook.com/profile.php?id=61550783923615",
+      "https://www.instagram.com/xingjiicemaker/"
+    ]
   }
 }
