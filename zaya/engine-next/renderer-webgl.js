@@ -29,6 +29,9 @@ const TILT_UPRIGHT = 90;
 const TILT_MAX = 160;
 /** How far the paper bulges out of plane, as a fraction of the page width. */
 const CURL = 0.16;
+const IDLE_TEXTURE_PIXELS = 12e6;
+const MAX_FRAMEBUFFER_PIXELS = 5_250_000;
+const MAX_FRAMEBUFFER_EDGE = 4096;
 
 const easeInOutCubic = (t) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
 
@@ -80,7 +83,11 @@ export class WebglRenderer {
       // caller that has said it will read it: a test, or a screenshot tool.
       preserveDrawingBuffer: !!book.options.readback,
     });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    const gl = this.renderer.getContext();
+    const [maxViewportWidth, maxViewportHeight] = gl.getParameter(gl.MAX_VIEWPORT_DIMS);
+    const maxBufferEdge = Math.min(MAX_FRAMEBUFFER_EDGE, gl.getParameter(gl.MAX_RENDERBUFFER_SIZE));
+    this.maxBufferWidth = Math.min(maxBufferEdge, maxViewportWidth);
+    this.maxBufferHeight = Math.min(maxBufferEdge, maxViewportHeight);
     this.canvas = this.renderer.domElement;
     this.canvas.className = "zn-canvas";
     this.stage.appendChild(this.canvas);
@@ -97,9 +104,11 @@ export class WebglRenderer {
     this.right = this.makePage();
     this.sheetFront = null;
     this.sheetBack = null;
-    this.turn = null;                  // { progress, side, hard } while a sheet is in flight
+    this.textures = new Map();
     this.frame = 0;
-    this.pending = false;
+    this.drawHandle = null;
+    this.dragProgress = null;
+    this.motion = null;
     this.zoom = { level: 1, x: 0, y: 0 };
     this.fit = { distance: 2, offset: 0, worldPerPixel: 1 };
   }
@@ -120,23 +129,68 @@ export class WebglRenderer {
 
   /** Set the world size of a page from its aspect ratio (width ÷ height). */
   setPageAspect(aspect) {
+    const pageW = Math.max(0.2, Math.min(4, aspect || 0.72));
+    if (pageW !== this.pageW) this.destroySheet();
     this.pageH = 1;
-    this.pageW = Math.max(0.2, Math.min(4, aspect || 0.72));
+    this.pageW = pageW;
+  }
+
+  texture(canvas) {
+    if (!canvas) return null;
+    let entry = this.textures.get(canvas);
+    if (entry) {
+      this.textures.delete(canvas);
+    } else {
+      const texture = new THREE.CanvasTexture(canvas);
+      texture.colorSpace = THREE.SRGBColorSpace;
+      texture.generateMipmaps = false;
+      texture.minFilter = THREE.LinearFilter;
+      entry = { texture, pixels: canvas.width * canvas.height };
+    }
+    this.textures.set(canvas, entry);
+    return entry.texture;
+  }
+
+  setMap(mesh, canvas) {
+    const previous = mesh.material.map;
+    const texture = this.texture(canvas);
+    if (!!previous !== !!texture) mesh.material.needsUpdate = true;
+    mesh.material.map = texture;
+  }
+
+  trimTextures() {
+    const attached = new Set([this.left, this.right, this.sheetFront, this.sheetBack]
+      .map((mesh) => mesh?.material.map));
+    let idlePixels = 0;
+    for (const [canvas, { texture, pixels }] of Array.from(this.textures).reverse()) {
+      if (attached.has(texture)) continue;
+      if (canvas.width && canvas.height && idlePixels + pixels <= IDLE_TEXTURE_PIXELS) {
+        idlePixels += pixels;
+      } else {
+        this.textures.delete(canvas);
+        texture.dispose();
+      }
+    }
+  }
+
+  warmTexture(canvas) {
+    const pixels = canvas && canvas.width * canvas.height;
+    if (this.disposed || !pixels || pixels > IDLE_TEXTURE_PIXELS || this.textures.has(canvas)) return;
+    const texture = this.texture(canvas);
+    this.trimTextures();
+    try {
+      this.renderer.initTexture(texture);
+    } catch (err) {
+      this.textures.delete(canvas);
+      texture.dispose();
+    }
   }
 
   /** Put a texture on a static page mesh and place it on its side of the spine. */
   place(mesh, canvas, side) {
+    this.setMap(mesh, canvas);
     if (!canvas) { mesh.visible = false; return; }
-    const previous = mesh.material.map;
-    const texture = new THREE.CanvasTexture(canvas);
-    texture.colorSpace = THREE.SRGBColorSpace;
-    texture.generateMipmaps = false;
-    texture.minFilter = THREE.LinearFilter;
-    mesh.material.map = texture;
-    mesh.material.needsUpdate = true;
-    if (previous) previous.dispose();
-    mesh.geometry.dispose();
-    mesh.geometry = new THREE.PlaneGeometry(this.pageW, this.pageH, 1, 1);
+    mesh.scale.set(this.pageW, this.pageH, 1);
     mesh.position.set(side === 0 ? 0 : side * this.pageW / 2, 0, 0);
     mesh.visible = true;
   }
@@ -148,42 +202,80 @@ export class WebglRenderer {
    * @param {boolean} single one page, centred
    */
   showSpread(leftCanvas, rightCanvas, single) {
+    this.releaseSheet();
+    this.placeSpread(leftCanvas, rightCanvas, single);
+    this.trimTextures();
+    this.requestRender();
+  }
+
+  placeSpread(leftCanvas, rightCanvas, single) {
     if (single) {
       this.place(this.left, leftCanvas || rightCanvas, 0);
-      this.right.visible = false;
+      this.place(this.right, null, 1);
     } else {
       this.place(this.left, leftCanvas, -1);
       this.place(this.right, rightCanvas, 1);
     }
-    this.requestRender();
   }
 
   /** Build the two faces of the sheet in flight. */
-  makeSheet(frontCanvas, backCanvas) {
-    this.destroySheet();
-    const build = (canvas, back) => {
-      const geometry = new THREE.PlaneGeometry(this.pageW, this.pageH, SEGMENTS, 1);
-      geometry.translate(this.pageW / 2, 0, 0);       // hinge on the spine, at x = 0
-      const uv = geometry.attributes.uv;
-      if (back) {
-        for (let i = 0; i < uv.count; i++) uv.setX(i, 1 - uv.getX(i)); // seen from behind
+  makeSheet(spec) {
+    if (!this.sheetFront) {
+      const frontGeometry = new THREE.PlaneGeometry(this.pageW, this.pageH, SEGMENTS, 1);
+      frontGeometry.translate(this.pageW / 2, 0, 0);
+      const position = frontGeometry.attributes.position;
+      position.setUsage(THREE.DynamicDrawUsage);
+      this.sheetRadii = [];
+      this.sheetCurl = [];
+      for (let column = 0; column <= SEGMENTS; column++) {
+        const radius = position.getX(column);
+        this.sheetRadii.push(radius);
+        this.sheetCurl.push(Math.sin(Math.PI * radius / this.pageW));
+      }
+      const backGeometry = frontGeometry.clone();
+      backGeometry.setAttribute("position", position);
+      this.sheetFront = this.makeSheetFace(frontGeometry, false);
+      this.sheetBack = this.makeSheetFace(backGeometry, true);
+      this.sheetSide = null;
+    }
+    if (this.sheetSide !== spec.side) {
+      [this.sheetFront, this.sheetBack].forEach((mesh, index) => {
+        const uv = mesh.geometry.attributes.uv;
+        const mirror = (spec.side < 0) !== (index === 1);
+        for (let vertex = 0; vertex < uv.count; vertex++) {
+          const u = (vertex % (SEGMENTS + 1)) / SEGMENTS;
+          uv.setX(vertex, mirror ? 1 - u : u);
+        }
         uv.needsUpdate = true;
-      }
-      const material = pageMaterial(back);
-      if (canvas) {
-        const texture = new THREE.CanvasTexture(canvas);
-        texture.colorSpace = THREE.SRGBColorSpace;
-        texture.generateMipmaps = false;
-        texture.minFilter = THREE.LinearFilter;
-        material.map = texture;
-      }
-      const mesh = new THREE.Mesh(geometry, material);
-      mesh.userData.base = Float32Array.from(geometry.attributes.position.array);
-      this.scene.add(mesh);
-      return mesh;
-    };
-    this.sheetFront = build(frontCanvas, false);
-    this.sheetBack = build(backCanvas, true);
+      });
+      this.sheetSide = spec.side;
+    }
+    this.sheetFront.position.x = this.sheetBack.position.x = spec.single ? -spec.side * this.pageW / 2 : 0;
+    this.sheetFront.scale.x = this.sheetBack.scale.x = spec.side;
+    this.setMap(this.sheetFront, spec.front);
+    this.setMap(this.sheetBack, spec.back);
+  }
+
+  makeSheetFace(geometry, back) {
+    const material = pageMaterial(back);
+    material.polygonOffset = true;
+    material.polygonOffsetFactor = -1;
+    material.polygonOffsetUnits = -1;
+    const mesh = new THREE.Mesh(geometry, material);
+    mesh.frustumCulled = false;
+    mesh.visible = false;
+    this.scene.add(mesh);
+    return mesh;
+  }
+
+  releaseSheet() {
+    this.spec = null;
+    this.dragProgress = null;
+    [this.sheetFront, this.sheetBack].forEach((mesh) => {
+      if (!mesh) return;
+      mesh.visible = false;
+      this.setMap(mesh, null);
+    });
   }
 
   destroySheet() {
@@ -191,7 +283,6 @@ export class WebglRenderer {
       if (!mesh) return;
       this.scene.remove(mesh);
       mesh.geometry.dispose();
-      if (mesh.material.map) mesh.material.map.dispose();
       mesh.material.dispose();
     });
     this.sheetFront = this.sheetBack = null;
@@ -199,55 +290,50 @@ export class WebglRenderer {
 
   /**
    * Move the sheet's vertices for a turn `progress` of 0 (flat on its own side) to 1 (flat on
-   * the other). `side` is +1 when the sheet starts on the right, -1 when it starts on the left.
+   * the other). Both faces share these positions; the mesh transform handles the direction.
    *
    * A vertex is placed by its distance from the spine and a bulge out of the sheet's plane; the
    * bulge peaks halfway through the turn and halfway along the sheet, and vanishes at both ends,
    * which is what stops the paper looking like a rotating board.
    */
-  deform(progress, side, hard) {
+  deform(progress, hard) {
     const angle = Math.PI * progress;
-    const bulge = hard ? 0 : Math.sin(Math.PI * progress) * CURL * this.pageW;
     const cos = Math.cos(angle);
     const sin = Math.sin(angle);
-    [this.sheetFront, this.sheetBack].forEach((mesh) => {
-      if (!mesh) return;
-      const base = mesh.userData.base;
-      const position = mesh.geometry.attributes.position;
-      /*
-       * Written straight into the attribute's array rather than through setX/setY/setZ. This runs
-       * for every vertex of both sheets on every frame of every turn, and the accessors cost three
-       * bounds-checked calls where one indexed write will do.
-       */
-      const out = position.array;
-      const invW = this.pageW ? 1 / this.pageW : 0;
-      for (let i = 0; i < position.count; i++) {
-        const o = i * 3;
-        const r = base[o];                           // distance from the spine, 0 … pageW
-        const dz = bulge * Math.sin(Math.PI * (r * invW));
-        out[o] = side * (r * cos + dz * sin);
-        out[o + 1] = base[o + 1];
-        out[o + 2] = r * sin + dz * cos;
-      }
-      position.needsUpdate = true;
-      /*
-       * No normals are recomputed here. The sheet's material is unlit (MeshBasicMaterial with a
-       * shading term of its own), so nothing ever reads them, and computing them for both meshes
-       * on every frame of every turn was pure cost.
-       */
-      mesh.material.userData.shade.value = hard ? 0 : Math.sin(Math.PI * progress) * 0.35;
-      mesh.visible = true;
-    });
+    const bulge = hard ? 0 : sin * CURL * this.pageW;
+    const position = this.sheetFront.geometry.attributes.position;
+    const out = position.array;
+    const rowStride = (SEGMENTS + 1) * 3;
+    for (let column = 0; column <= SEGMENTS; column++) {
+      const offset = column * 3;
+      const radius = this.sheetRadii[column];
+      const depth = bulge * this.sheetCurl[column];
+      out[offset] = out[offset + rowStride] = radius * cos + depth * sin;
+      out[offset + 2] = out[offset + rowStride + 2] = radius * sin + depth * cos;
+    }
+    position.needsUpdate = true;
+    const shade = hard ? 0 : sin * 0.35;
+    this.sheetFront.material.userData.shade.value = this.sheetBack.material.userData.shade.value = shade;
+    this.sheetFront.visible = this.sheetBack.visible = true;
   }
 
   /* ---- camera ---------------------------------------------------------------------------- */
 
-  resize() {
+  resize(stageWidth = this.stage.clientWidth, stageHeight = this.stage.clientHeight) {
     if (this.disposed) return;
-    const width = Math.max(1, this.stage.clientWidth);
-    const height = Math.max(1, this.stage.clientHeight);
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
-    this.renderer.setSize(width, height, false);
+    const width = Math.max(1, stageWidth);
+    const height = Math.max(1, stageHeight);
+    const dpr = Math.min(window.devicePixelRatio || 1, 3,
+      Math.sqrt(MAX_FRAMEBUFFER_PIXELS / (width * height)),
+      this.maxBufferWidth / width, this.maxBufferHeight / height);
+    if (width !== this.width || height !== this.height || dpr !== this.renderer.getPixelRatio()) {
+      this.renderer.setDrawingBufferSize(width, height, dpr);
+      this.width = width;
+      this.height = height;
+      const gl = this.renderer.getContext();
+      this.dpr = Math.min(dpr, (gl.drawingBufferWidth || this.canvas.width) / width,
+        (gl.drawingBufferHeight || this.canvas.height) / height);
+    }
     this.camera.aspect = width / height;
 
     const options = this.book.options;
@@ -281,7 +367,9 @@ export class WebglRenderer {
    * @param {number} y pan, CSS pixels; positive moves the page down
    */
   setZoom(level, x, y) {
-    this.zoom = { level: Math.max(0.05, level || 1), x: x || 0, y: y || 0 };
+    const next = { level: Math.max(0.05, level || 1), x: x || 0, y: y || 0 };
+    if (next.level === this.zoom.level && next.x === this.zoom.x && next.y === this.zoom.y) return;
+    this.zoom = next;
     this.placeCamera();
   }
 
@@ -379,10 +467,24 @@ export class WebglRenderer {
   /* ---- painting -------------------------------------------------------------------------- */
 
   requestRender() {
-    if (this.disposed || this.pending) return;
-    this.pending = true;
-    requestAnimationFrame(() => {
-      this.pending = false;
+    if (this.disposed || this.drawHandle !== null) return;
+    this.drawHandle = requestAnimationFrame(() => {
+      this.drawHandle = null;
+      const motion = this.motion;
+      let progress = this.dragProgress;
+      this.dragProgress = null;
+      if (motion) {
+        const elapsed = performance.now() - motion.started;
+        const fraction = Math.min(1, elapsed / motion.duration);
+        progress = motion.from + (motion.to - motion.from) * easeInOutCubic(fraction);
+        motion.frames++;
+        if (fraction < 1) this.requestRender();
+        else {
+          this.motion = null;
+          motion.resolve({ frames: motion.frames, ms: elapsed });
+        }
+      }
+      if (this.spec && progress !== null) this.deform(progress, this.spec.hard);
       this.paint();
     });
   }
@@ -400,16 +502,17 @@ export class WebglRenderer {
    * @returns {Promise<{frames: number, ms: number}>}
    */
   animateTurn(spec) {
-    this.makeSheet(spec.front, spec.back);
     const from = spec.backwards ? 1 : 0;
     const to = spec.backwards ? 0 : 1;
-    this.spec = spec;
-    return this.runTurn(spec, from, to, spec.duration);
+    this.beginTurn(spec, from);
+    return this.runTurn(from, to, spec.duration);
   }
 
   /** Build the sheet and hold it at `progress`, for a drag that will move it by hand. */
   beginTurn(spec, progress) {
-    this.makeSheet(spec.front, spec.back);
+    this.placeSpread(spec.left, spec.right, spec.single);
+    this.makeSheet(spec);
+    this.trimTextures();
     this.spec = spec;
     this.updateTurn(progress || 0);
   }
@@ -417,9 +520,8 @@ export class WebglRenderer {
   /** Move the sheet a drag is holding. */
   updateTurn(progress) {
     if (!this.spec) return;
-    const p = Math.max(0, Math.min(1, progress));
-    this.deform(p, this.spec.side, this.spec.hard);
-    this.paint();
+    this.dragProgress = Math.max(0, Math.min(1, progress));
+    this.requestRender();
   }
 
   /**
@@ -428,41 +530,32 @@ export class WebglRenderer {
    */
   settleTurn(from, to, duration) {
     if (!this.spec) return Promise.resolve({ frames: 0, ms: 0 });
-    return this.runTurn(this.spec, from, to, duration);
+    return this.runTurn(from, to, duration);
   }
 
-  runTurn(spec, from, to, ms) {
+  runTurn(from, to, ms) {
     const duration = Math.max(0, ms || 0);
-    const started = performance.now();
-    let frames = 0;
+    this.dragProgress = null;
+    if (!duration || from === to) return Promise.resolve({ frames: 0, ms: 0 });
     return new Promise((resolve) => {
-      const step = () => {
-        if (this.disposed) return resolve({ frames, ms: 0 });
-        const elapsed = performance.now() - started;
-        const t = duration <= 0 ? 1 : Math.min(1, elapsed / duration);
-        this.deform(from + (to - from) * easeInOutCubic(t), spec.side, spec.hard);
-        this.paint();
-        frames++;
-        if (t < 1) requestAnimationFrame(step);
-        else {
-          this.destroySheet();
-          this.spec = null;
-          resolve({ frames, ms: performance.now() - started });
-        }
-      };
-      requestAnimationFrame(step);
+      this.motion = { from, to, duration, started: performance.now(), frames: 0, resolve };
+      this.requestRender();
     });
   }
 
   dispose() {
     this.disposed = true;
+    if (this.drawHandle !== null) cancelAnimationFrame(this.drawHandle);
+    if (this.motion) this.motion.resolve({ frames: this.motion.frames, ms: 0 });
+    this.motion = this.spec = null;
     this.destroySheet();
     [this.left, this.right].forEach((mesh) => {
       this.scene.remove(mesh);
       mesh.geometry.dispose();
-      if (mesh.material.map) mesh.material.map.dispose();
       mesh.material.dispose();
     });
+    this.textures.forEach(({ texture }) => texture.dispose());
+    this.textures.clear();
     this.renderer.dispose();
     if (this.canvas.parentNode) this.canvas.parentNode.removeChild(this.canvas);
   }

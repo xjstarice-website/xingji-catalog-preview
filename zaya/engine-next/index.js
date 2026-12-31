@@ -113,6 +113,7 @@ export class ZayaBook {
     this.activePage = 1;
     this.pageMode = "double";
     this.pdfDocument = null;
+    this.openController = new AbortController();
     this.busy = false;
     this.disposed = false;
     this.error = null;
@@ -128,8 +129,20 @@ export class ZayaBook {
     this.gestures = null;
     this.text = null;
     this.pageAspect = 0.72;
-    this.scale = 1;
-    this.turnToken = 0;
+    this.rasterTarget = null;
+    this.spreadVersion = 0;
+    this.rasterGeneration = 0;
+    this.pendingTextures = new Map();
+    this.displayedKeys = [];
+    this.displayedCanvases = null;
+    this.displayedPages = new Map();
+    this.heldKeys = [];
+    this.turning = false;
+    this.turnTarget = null;
+    this.pendingResize = false;
+    this.pendingRefresh = false;
+    this.pendingDirection = null;
+    this.pendingMode = null;
     this.interactive = true;
     this.zoomLevel = 1;
     // Degrees from upright: 90 is the book facing the reader, which is how it opens.
@@ -139,7 +152,11 @@ export class ZayaBook {
     this.dragTurn = null;
     this.queued = null;
     this.idleHandle = null;
+    this.prefetchVersion = 0;
     this.resharpenTimer = null;
+    this.resharpenFrame = null;
+    this.textFrame = null;
+    this.sharpenController = null;
     this.pageLabels = null;
     this.outlineData = null;
 
@@ -165,8 +182,12 @@ export class ZayaBook {
 
   async boot() {
     try {
-      this.pdfDocument = await loadDocument(this.source);
-      if (this.disposed) return this;
+      const pdf = await loadDocument(this.source, { signal: this.openController.signal });
+      if (this.disposed) {
+        await pdf.loadingTask.destroy();
+        return this;
+      }
+      this.pdfDocument = pdf;
 
       this.layout = new Layout({
         pdfPageCount: this.pdfDocument.numPages,
@@ -212,6 +233,7 @@ export class ZayaBook {
       if (typeof this.options.onReady === "function") this.options.onReady(this);
       return this;
     } catch (err) {
+      if (this.disposed) return this;
       this.error = err;
       this.container.classList.add("zn-failed");
       throw err;
@@ -301,47 +323,59 @@ export class ZayaBook {
     return out;
   }
 
-  /**
-   * How many device pixels a page is worth right now, as a pdf.js scale.
-   * The device pixel ratio is capped at two: a phone claiming three or four would triple the
-   * cost of every page for a sharpness nobody can see at arm's length.
-   */
-  scaleFor() {
+  rasterTargetFor(oversample = 1.2) {
     const across = this.pageMode === "single" ? 1 : 2;
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    const byWidth = (Math.max(1, this.stage.clientWidth) / across) * dpr / Math.max(1, this.baseWidth);
-    const byHeight = Math.max(1, this.stage.clientHeight) * dpr / Math.max(1, this.baseHeight);
-    const scale = Math.min(byWidth, byHeight) * Math.max(1, this.zoomLevel);
-    // Rounded, so a few pixels of resize do not throw the whole cache away.
-    return Math.max(0.3, Math.min(4, Math.round(scale * 20) / 20));
+    const deviceDpr = window.devicePixelRatio || 1;
+    const turnDpr = Math.min(deviceDpr, 2);
+    const dpr = oversample === 1 ? turnDpr : Math.max(turnDpr, Math.min(this.renderer?.dpr || deviceDpr, 3));
+    const cssWidth = Math.max(1, this.stage.clientWidth) / across;
+    const cssHeight = Math.max(1, this.stage.clientHeight);
+    if (!this.zoomed) return { cssWidth, cssHeight, dpr, zoom: 1, oversample };
+    const fit = Math.min(cssWidth / this.baseWidth, cssHeight / this.baseHeight) * dpr;
+    const requested = fit * Math.max(this.zoomLevel, oversample);
+    const limit = Math.max(300 / 72, fit * oversample);
+    const bucket = Math.ceil(requested * 4) / 4;
+    return bucket >= limit * 0.95 ? limit : bucket;
   }
 
-  /** The cache key a book page has at the scale in force. */
-  cacheKey(bookPage) {
-    return PageCache.key(this.pdfPageForBookPage(bookPage), this.scale,
-      this.layout.halfForBookPage(bookPage), this.cache.generation);
+  sameRasterTarget(target) {
+    return this.rasterTarget !== null &&
+      PageCache.key(0, target, null, 0) === PageCache.key(0, this.rasterTarget, null, 0);
+  }
+
+  /** The cache key a book page has at the raster target in force. */
+  cacheKey(bookPage, target = this.rasterTarget) {
+    return PageCache.key(this.pdfPageForBookPage(bookPage), target,
+      this.layout.halfForBookPage(bookPage), this.rasterGeneration);
   }
 
   /**
    * The canvas for one book page, from the cache when it is there.
    * @returns {Promise<HTMLCanvasElement|null>} null for a blank (before the cover, past the end)
    */
-  async textureFor(bookPage) {
-    if (!this.pdfDocument || bookPage < 1 || bookPage > this.pageCount) return null;
+  textureFor(bookPage, target = this.rasterTarget ?? this.rasterTargetFor(), signal) {
+    if (!this.pdfDocument || bookPage < 1 || bookPage > this.pageCount) return Promise.resolve(null);
+    const generation = this.rasterGeneration;
+    const key = this.cacheKey(bookPage, target);
+    const hit = this.cache.get(key);
+    if (hit) return Promise.resolve(hit);
+    const pending = this.pendingTextures.get(key);
+    if (pending && !pending.signal?.aborted) return pending.promise;
     const pdfNumber = this.pdfPageForBookPage(bookPage);
     const half = this.layout.halfForBookPage(bookPage);
-    const scale = this.scale;
-    const key = PageCache.key(pdfNumber, scale, half, this.cache.generation);
-    const hit = this.cache.get(key);
-    if (hit) return hit;
-    const page = await this.pdfDocument.getPage(pdfNumber);
-    const canvas = await renderPage(page, scale, {
+    const job = { signal, promise: null };
+    job.promise = this.pdfDocument.getPage(pdfNumber).then((page) => renderPage(page, target, {
       half,
+      signal,
       background: "#ffffff",
       paint: this.options.paintPage ? (ctx, viewport, number) => this.drawSearchHighlights(ctx, viewport, number) : null,
+    })).then((canvas) => (
+      !this.disposed && !signal?.aborted && generation === this.rasterGeneration ? this.cache.set(key, canvas) : canvas
+    )).finally(() => {
+      if (this.pendingTextures.get(key) === job) this.pendingTextures.delete(key);
     });
-    if (this.disposed) return canvas;
-    return this.cache.set(key, canvas);
+    this.pendingTextures.set(key, job);
+    return job.promise;
   }
 
   /** The hook the application fills in; also called directly by the print feature. */
@@ -351,17 +385,51 @@ export class ZayaBook {
   }
 
   /** Draw the spread the active page belongs to, with no animation. */
-  async paintSpread() {
+  async paintSpread(prepared, activePage = this.activePage, signal) {
     if (!this.renderer || this.disposed) return;
-    this.scale = this.scaleFor();
-    const [left, right] = this.layout.screenPair(this.activePage);
-    // The pages on screen may not be evicted by a pre-render running behind them.
-    this.cache.pin([left, right].filter((p) => p >= 1).map((p) => this.cacheKey(p)));
-    const [leftCanvas, rightCanvas] = await Promise.all([this.textureFor(left), this.textureFor(right)]);
-    if (this.disposed) return;
-    this.renderer.showSpread(leftCanvas, rightCanvas, this.pageMode === "single");
-    await this.refreshTextLayer();
-    this.prerenderNeighbours();
+    if (!signal) this.stopResharpen();
+    this.stopPrerender();
+    const syncViewport = this.pendingResize || this.pendingMode !== null || this.pendingDirection !== null;
+    if (syncViewport) this.syncViewport();
+    if (this.pendingRefresh) {
+      this.pendingRefresh = false;
+      this.rasterGeneration++;
+    }
+    const version = ++this.spreadVersion;
+    const single = this.pageMode === "single";
+    const target = !syncViewport && prepared?.zoom === this.zoomLevel
+      ? prepared.target : this.rasterTargetFor(prepared ? 1 : 1.2);
+    const pair = this.layout.screenPair(activePage);
+    const reusePrepared = prepared && !syncViewport && prepared.generation === this.rasterGeneration &&
+      prepared.zoom === this.zoomLevel;
+    const records = pair.map((page) => {
+      if (page < 1) return null;
+      const ready = reusePrepared && prepared.pages.get(page);
+      return ready || { key: this.cacheKey(page, target), canvas: null };
+    });
+    const keys = records.filter(Boolean).map(({ key }) => key);
+    this.cache.pin([...this.displayedKeys, ...this.heldKeys, ...keys]);
+    const canvases = records.every((record) => !record || record.canvas)
+      ? records.map((record) => record?.canvas || null)
+      : await Promise.all(pair.map((page, index) => records[index]?.canvas || this.textureFor(page, target, signal)));
+    if (this.disposed || signal?.aborted || version !== this.spreadVersion) return;
+    this.activePage = activePage;
+    this.rasterTarget = target;
+    this.renderer.showSpread(...canvases, single);
+    this.displayedCanvases = [...canvases, single];
+    this.displayedPages = new Map(pair.flatMap((page, index) => records[index]
+      ? [[page, { key: records[index].key, canvas: canvases[index] }]] : []));
+    this.displayedKeys = keys;
+    this.heldKeys = [];
+    this.cache.pin(keys);
+    this.turning = false;
+    if (!this.busy) this.prerenderNeighbours();
+    const text = this.refreshTextLayer();
+    if (this.busy) {
+      text.catch((err) => console.warn("engine-next: could not refresh text", err));
+      return;
+    }
+    await text;
   }
 
   /**
@@ -369,22 +437,77 @@ export class ZayaBook {
    * so turning to one of them does not wait for pdf.js.
    */
   prerenderNeighbours() {
-    cancelIdle(this.idleHandle);
-    if (this.disposed || !this.layout) return;
-    this.idleHandle = whenIdle(() => {
-      this.idleHandle = null;
-      if (this.disposed || this.busy) return;
-      const wanted = [];
-      [this.layout.nextPage(this.activePage), this.layout.prevPage(this.activePage)]
-        .filter((p) => p)
-        .forEach((page) => {
-          this.layout.screenPair(page).forEach((p) => { if (p >= 1 && wanted.indexOf(p) === -1) wanted.push(p); });
+    this.stopPrerender();
+    if (this.disposed || this.busy || !this.layout || !this.rasterTarget || this.zoomed) return;
+    const version = this.prefetchVersion;
+    const sharpTarget = this.rasterTargetFor();
+    const target = prefersReducedMotion() ? sharpTarget : this.rasterTargetFor(1);
+    const forward = this.layout.nextPage(this.activePage);
+    const backward = this.layout.prevPage(this.activePage);
+    const wanted = [forward && this.layout.spreadFor(forward), backward && this.layout.spreadFor(backward).reverse()]
+      .filter(Boolean).map((pair) => pair.filter((page) => page && !this.displayedPages.has(page)));
+    const current = () => !this.disposed && !this.busy && !this.zoomed && version === this.prefetchVersion;
+    const schedule = (callback) => {
+      if (!current()) return;
+      this.idleHandle = whenIdle(() => {
+        this.idleHandle = null;
+        if (current()) callback();
+      });
+    };
+    const next = () => {
+      if (!wanted.length) return;
+      schedule(() => {
+        const pages = wanted.shift();
+        Promise.allSettled(pages.map((page) => {
+          const warm = this.cache.get(this.cacheKey(page, target));
+          const sharp = this.cache.get(this.cacheKey(page, sharpTarget));
+          return warm || sharp || this.textureFor(page, target);
+        })).then((results) => {
+          if (!this.renderer?.warmTexture) return next();
+          schedule(() => {
+            for (const result of results) {
+              if (result.status === "fulfilled") this.renderer.warmTexture(result.value);
+            }
+            next();
+          });
         });
-      wanted.reduce(
-        (chain, page) => chain.then(() => (this.disposed || this.busy ? null : this.textureFor(page))),
-        Promise.resolve(),
-      ).catch(() => { /* a pre-render that fails costs nothing */ });
-    });
+      });
+    };
+    next();
+  }
+
+  stopPrerender() {
+    cancelIdle(this.idleHandle);
+    this.idleHandle = null;
+    this.prefetchVersion++;
+  }
+
+  lockTurn() {
+    this.busy = true;
+    this.spreadVersion++;
+    this.stopPrerender();
+    this.stopResharpen();
+  }
+
+  async unlockTurn() {
+    this.busy = false;
+    this.turnTarget = null;
+    if (this.disposed) return;
+    if (this.turning) {
+      if (this.displayedCanvases) this.renderer.showSpread(...this.displayedCanvases);
+      this.turning = false;
+      if (this.text) this.text.setVisible(true);
+    }
+    this.heldKeys = [];
+    this.cache.pin(this.displayedKeys);
+    const queued = this.queued;
+    this.queued = null;
+    if (queued && queued.target !== this.activePage) await this.gotoPage(queued.target, queued.opts);
+    if (this.pendingResize || this.pendingRefresh || this.pendingMode || this.pendingDirection) await this.onResize();
+    else if (!this.busy) {
+      this.prerenderNeighbours();
+      if (this.rasterTarget?.oversample === 1) this.scheduleResharpen();
+    }
   }
 
   /* ---- navigation ------------------------------------------------------------------------ */
@@ -401,6 +524,7 @@ export class ZayaBook {
   async gotoPage(target, opts = {}) {
     if (!this.layout || this.disposed) return;
     const to = this.layout.clamp(target);
+    if (this.busy) { this.queued = { target: to, opts }; return; }
     const from = this.activePage;
     const sameSpread = this.layout.spreadFor(from).join() === this.layout.spreadFor(to).join();
     if (sameSpread) {
@@ -412,30 +536,19 @@ export class ZayaBook {
     }
     if (this.zoomed) this.resetZoom();
 
-    const token = ++this.turnToken;
-    /*
-     * One turn at a time, and the last request wins -- it is remembered and run when this one is
-     * done rather than dropped. A reader who presses next twice quickly, or a script that asks for
-     * two pages in a row, used to lose the second: `activePage` is set before the turn finishes
-     * tidying up, so a request arriving in that window found the engine still busy and vanished.
-     */
-    if (this.busy) { this.queued = { target: to, opts }; return; }
-    this.busy = true;
+    this.lockTurn();
+    this.turnTarget = to;
     try {
       const step = this.pageMode === "single" ? 1 : 2;
       const adjacent =
         Math.abs(this.layout.spreadFor(to)[0] - this.layout.spreadFor(from)[0]) === step;
-      const animate = opts.animate !== false && adjacent && !prefersReducedMotion();
-      if (animate) await this.animateTo(from, to, token);
-      this.activePage = to;
-      await this.paintSpread();
-      if (this.turnToken !== token || this.disposed) return;
-      this.announce();
+      const animate = opts.animate !== false && adjacent && this.options.duration > 0 && !prefersReducedMotion();
+      const prepared = animate ? await this.animateTo(from, to) : null;
+      if (this.disposed) return;
+      await this.paintSpread(prepared, to);
+      if (!this.disposed) this.announce();
     } finally {
-      this.busy = false;
-      const queued = this.queued;
-      this.queued = null;
-      if (queued && !this.disposed) await this.gotoPage(queued.target, queued.opts);
+      await this.unlockTurn();
     }
   }
 
@@ -445,16 +558,16 @@ export class ZayaBook {
    *
    * @returns {Promise<object|null>} the spec, or null when the turn cannot be built
    */
-  async prepareTurn(from, to, token) {
+  async prepareTurn(from, to) {
     const backwards = to < from;
     const sheet = this.layout.sheetBetween(from, to);
     const single = this.pageMode === "single";
     let frontPage, backPage, staticLeft, staticRight;
 
     if (single) {
-      frontPage = from;
-      backPage = to;
-      staticLeft = to;
+      frontPage = Math.min(from, to);
+      backPage = Math.max(from, to);
+      staticLeft = backPage;
       staticRight = 0;
     } else {
       frontPage = sheet * 2 - 1;                 // the recto of the sheet in flight
@@ -467,44 +580,66 @@ export class ZayaBook {
 
     const rtl = this.direction === "rtl";
     const side = rtl ? -1 : 1;
-    const [screenLeft, screenRight] = rtl ? [staticRight, staticLeft] : [staticLeft, staticRight];
-
-    this.scale = this.scaleFor();
-    const [leftCanvas, rightCanvas, frontCanvas, backCanvas] = await Promise.all([
-      this.textureFor(screenLeft), this.textureFor(screenRight),
-      this.textureFor(frontPage), this.textureFor(backPage),
-    ]);
-    if (this.disposed || this.turnToken !== token) return null;
-
-    this.renderer.showSpread(leftCanvas, rightCanvas, single);
+    const [screenLeft, screenRight] = rtl && !single ? [staticRight, staticLeft] : [staticLeft, staticRight];
+    const zoom = this.zoomLevel;
+    const target = this.rasterTargetFor(1);
+    const sharpTarget = this.rasterTargetFor();
+    const generation = this.rasterGeneration;
+    const pages = [...new Set([screenLeft, screenRight, frontPage, backPage].filter(Boolean))];
+    const records = pages.map((page) => {
+      const key = this.cacheKey(page, target);
+      const sharpKey = this.cacheKey(page, sharpTarget);
+      const visible = this.displayedPages.get(page);
+      if (visible && (visible.key === key || visible.key === sharpKey)) return visible;
+      const warm = this.cache.get(key);
+      if (warm) return { key, canvas: warm };
+      const sharp = this.cache.get(sharpKey);
+      if (sharp) return { key: sharpKey, canvas: sharp };
+      return { key, canvas: null };
+    });
+    const keys = records.map(({ key }) => key);
+    this.heldKeys = keys;
+    this.cache.pin([...this.displayedKeys, ...keys]);
+    const textures = await Promise.all(pages.map((page, index) => records[index].canvas || this.textureFor(page, target)));
+    if (this.disposed) return null;
+    const byPage = new Map(pages.map((page, index) => [page, textures[index]]));
     return {
-      front: frontCanvas,
-      back: backCanvas,
+      front: byPage.get(frontPage) || null,
+      back: single ? null : byPage.get(backPage) || null,
+      left: byPage.get(screenLeft) || null,
+      right: byPage.get(screenRight) || null,
+      single,
       side,
       hard: this.layout.isHardSheet(sheet),
       backwards,
       duration: Math.max(0, this.options.duration || 0),
+      zoom,
+      target,
+      generation,
+      pages: new Map(pages.map((page, index) => [page, { key: keys[index], canvas: textures[index] }])),
     };
   }
 
   /** Build the turn and let the renderer run it to the end. */
-  async animateTo(from, to, token) {
-    const spec = await this.prepareTurn(from, to, token);
-    if (!spec) return;
+  async animateTo(from, to) {
+    const spec = await this.prepareTurn(from, to);
+    if (!spec) return null;
+    this.turning = true;
     if (this.text) this.text.setVisible(false);
     this.sound.play();
     this.lastTurn = await this.renderer.animateTurn(spec);
+    return spec;
   }
 
   next() {
     if (!this.layout) return Promise.resolve();
-    const target = this.layout.nextPage(this.activePage);
+    const target = this.layout.nextPage(this.queued?.target ?? this.turnTarget ?? this.activePage);
     return target ? this.gotoPage(target) : Promise.resolve();
   }
 
   prev() {
     if (!this.layout) return Promise.resolve();
-    const target = this.layout.prevPage(this.activePage);
+    const target = this.layout.prevPage(this.queued?.target ?? this.turnTarget ?? this.activePage);
     return target ? this.gotoPage(target) : Promise.resolve();
   }
 
@@ -531,30 +666,42 @@ export class ZayaBook {
    * @param {boolean} forward
    * @returns {Promise<boolean>} whether a sheet is under the pointer
    */
-  async beginDragTurn(forward) {
+  async beginDragTurn(forward, pointerId) {
     if (this.busy || this.disposed || !this.layout || this.dragTurn) return false;
     const target = forward ? this.layout.nextPage(this.activePage) : this.layout.prevPage(this.activePage);
     if (!target) return false;
     if (this.zoomed) return false;
-    this.busy = true;
-    const token = ++this.turnToken;
+    this.lockTurn();
     const from = this.activePage;
-    const spec = await this.prepareTurn(from, target, token);
-    if (!spec || this.disposed) { this.busy = false; return false; }
-    // A backward turn starts with the sheet already lying over the near page, so the drag runs
-    // its progress from one down to zero; the gestures report 0 → 1 either way.
-    this.dragTurn = { spec, from, target, token, backwards: spec.backwards, progress: 0 };
-    if (this.text) this.text.setVisible(false);
-    this.renderer.beginTurn(spec, spec.backwards ? 1 : 0);
-    return true;
+    const drag = { target, pointerId, spec: null, ready: false, cancelled: false };
+    this.dragTurn = drag;
+    try {
+      if (!prefersReducedMotion() && this.options.duration > 0) {
+        drag.spec = await this.prepareTurn(from, target);
+        if (!drag.spec || drag.cancelled || this.disposed) return false;
+        this.turning = true;
+        if (this.text) this.text.setVisible(false);
+        this.renderer.beginTurn(drag.spec, drag.spec.backwards ? 1 : 0);
+      }
+      drag.ready = true;
+      return true;
+    } catch (err) {
+      console.warn("engine-next: could not prepare drag", err);
+      return false;
+    } finally {
+      if (!drag.ready) {
+        this.dragTurn = null;
+        await this.unlockTurn();
+      }
+    }
   }
 
   /** Move the sheet a drag is holding: `progress` runs 0 (at rest) to 1 (turned). */
   moveDragTurn(progress) {
     const drag = this.dragTurn;
-    if (!drag || this.disposed) return;
-    drag.progress = Math.max(0, Math.min(1, progress));
-    this.renderer.updateTurn(drag.backwards ? 1 - drag.progress : drag.progress);
+    if (!drag?.spec || !drag.ready || drag.cancelled || this.disposed) return;
+    const held = Math.max(0, Math.min(1, progress));
+    this.renderer.updateTurn(drag.spec.backwards ? 1 - held : held);
   }
 
   /**
@@ -567,25 +714,27 @@ export class ZayaBook {
   async endDragTurn(progress, velocity) {
     const drag = this.dragTurn;
     if (!drag) return;
+    if (!drag.ready) { drag.cancelled = true; return; }
     this.dragTurn = null;
-    if (this.disposed) { this.busy = false; return; }
     // Past halfway the sheet goes over; short of that it takes a flick, and a flick has to have
     // moved the sheet somewhere before its speed counts for anything.
-    const complete = progress > 0.5 || (progress > 0.25 && velocity > 1.2);
-    const held = drag.backwards ? 1 - Math.max(0, Math.min(1, progress)) : Math.max(0, Math.min(1, progress));
-    const end = drag.backwards ? (complete ? 0 : 1) : (complete ? 1 : 0);
-    const distance = Math.abs(end - held);
-    const duration = prefersReducedMotion() ? 0 : Math.max(0, this.options.duration || 0) * distance;
-    if (complete) this.sound.play();
+    const complete = !drag.cancelled && (progress > 0.5 || (progress > 0.25 && velocity > 1.2));
     try {
-      this.lastTurn = await this.renderer.settleTurn(held, end, duration);
-      if (this.disposed || this.turnToken !== drag.token) return;
-      if (complete) this.activePage = drag.target;
-      await this.paintSpread();
-      if (complete) this.announce();
+      if (this.disposed) return;
+      if (complete) { this.turnTarget = drag.target; this.sound.play(); }
+      const spec = drag.spec;
+      if (spec) {
+        const fraction = Math.max(0, Math.min(1, progress));
+        const held = spec.backwards ? 1 - fraction : fraction;
+        const end = spec.backwards ? (complete ? 0 : 1) : (complete ? 1 : 0);
+        const duration = drag.cancelled || prefersReducedMotion() ? 0 : spec.duration * Math.abs(end - held);
+        this.lastTurn = await this.renderer.settleTurn(held, end, duration);
+      }
+      if (this.disposed || (!spec && !complete)) return;
+      await this.paintSpread(spec, complete ? drag.target : this.activePage);
+      if (complete && !this.disposed) this.announce();
     } finally {
-      this.busy = false;
-      if (this.text) this.text.setVisible(true);
+      await this.unlockTurn();
     }
   }
 
@@ -616,10 +765,11 @@ export class ZayaBook {
     this.panX += (1 - factor) * (about.x - origin.x - this.panX);
     this.panY += (1 - factor) * (about.y - origin.y - this.panY);
     this.zoomLevel = wanted;
+    if (this.zoomed && !before) this.stopPrerender();
     if (wanted === MIN_ZOOM) { this.panX = 0; this.panY = 0; }
     this.clampPan();
     this.renderer.setZoom(this.zoomLevel, this.panX, this.panY);
-    this.refreshTextLayer();
+    this.scheduleTextLayer();
     this.scheduleResharpen();
     if (this.zoomed !== before) this.announceZoom();
     return this.zoomLevel;
@@ -687,7 +837,7 @@ export class ZayaBook {
     this.panY += dy || 0;
     this.clampPan();
     this.renderer.setZoom(this.zoomLevel, this.panX, this.panY);
-    this.refreshTextLayer();
+    this.scheduleTextLayer();
   }
 
   /** The stage point a zoom happens about when nothing else is said. */
@@ -717,14 +867,31 @@ export class ZayaBook {
    * every wheel notch would rasterise the same page a dozen times on the way to one answer.
    */
   scheduleResharpen() {
-    clearTimeout(this.resharpenTimer);
+    this.stopResharpen();
     if (this.disposed) return;
     this.resharpenTimer = setTimeout(() => {
       this.resharpenTimer = null;
-      if (this.disposed || this.busy) return;
-      if (this.scaleFor() === this.scale) return;
-      this.paintSpread();
+      this.resharpenFrame = requestAnimationFrame(() => {
+        this.resharpenFrame = null;
+        if (this.disposed || this.busy || this.sameRasterTarget(this.rasterTargetFor())) return;
+        const controller = new AbortController();
+        this.sharpenController = controller;
+        this.paintSpread(null, this.activePage, controller.signal).catch((err) => {
+          if (!controller.signal.aborted) console.warn("engine-next: could not sharpen pages", err);
+        }).finally(() => {
+          if (this.sharpenController === controller) this.sharpenController = null;
+        });
+      });
     }, RESHARPEN_MS);
+  }
+
+  stopResharpen() {
+    clearTimeout(this.resharpenTimer);
+    this.resharpenTimer = null;
+    if (this.resharpenFrame !== null) cancelAnimationFrame(this.resharpenFrame);
+    this.resharpenFrame = null;
+    this.sharpenController?.abort();
+    this.sharpenController = null;
   }
 
   /* ---- the text layer --------------------------------------------------------------------- */
@@ -745,9 +912,17 @@ export class ZayaBook {
     return !!(this.text && this.text.enabled);
   }
 
+  scheduleTextLayer() {
+    if (this.textFrame !== null || !this.textLayerEnabled || this.disposed) return;
+    this.textFrame = requestAnimationFrame(() => {
+      this.textFrame = null;
+      this.refreshTextLayer();
+    });
+  }
+
   /** Put the text layers back over the pages, wherever those have ended up. */
   refreshTextLayer() {
-    if (!this.text || !this.renderer || this.disposed) return Promise.resolve();
+    if (!this.text || !this.renderer || this.disposed || this.turning) return Promise.resolve();
     if (!this.text.enabled) return Promise.resolve();
     if (typeof this.renderer.pageBoxes !== "function") return Promise.resolve();
     const pair = this.layout.screenPair(this.activePage);
@@ -898,40 +1073,49 @@ export class ZayaBook {
   setPageMode(isSingle, fromUser) {
     const mode = isSingle ? "single" : "double";
     if (fromUser) this.options.pageMode = mode;
-    if (mode === this.pageMode) return Promise.resolve();
-    this.pageMode = mode;
-    if (this.layout) this.layout.pageMode = mode;
-    if (!this.renderer) return Promise.resolve();
-    this.resetZoom();
-    this.renderer.resize();
-    return this.paintSpread().then(() => { this.announce(); });
+    if (mode === (this.pendingMode ?? this.pageMode)) return Promise.resolve();
+    this.pendingMode = mode;
+    return this.onResize();
   }
 
   /** Direction can change with the interface language. */
   setDirection(direction) {
     const next = normaliseDirection(direction);
-    if (next === this.direction) return Promise.resolve();
-    this.direction = next;
+    if (next === (this.pendingDirection ?? this.direction)) return Promise.resolve();
     this.options.direction = next;
-    if (this.layout) this.layout.direction = next;
-    return this.paintSpread();
+    this.pendingDirection = next;
+    return this.onResize();
+  }
+
+  syncViewport() {
+    const width = this.stage.clientWidth;
+    const height = this.stage.clientHeight;
+    const mode = this.pendingMode ?? pageModeFor(this.options, width, height);
+    const changed = mode !== this.pageMode;
+    const explicitMode = this.pendingMode !== null;
+    this.pageMode = this.layout.pageMode = mode;
+    if (this.pendingDirection !== null) this.direction = this.layout.direction = this.pendingDirection;
+    this.pendingResize = false;
+    this.pendingMode = this.pendingDirection = null;
+    if (changed && explicitMode) this.resetZoom();
+    this.renderer.resize(width, height);
+    this.clampPan();
+    this.renderer.setZoom(this.zoomLevel, this.panX, this.panY);
+    return changed;
   }
 
   onResize() {
-    if (this.disposed || !this.renderer) return;
-    const mode = pageModeFor(this.options, this.stage.clientWidth, this.stage.clientHeight);
-    const changed = mode !== this.pageMode;
-    this.pageMode = mode;
-    if (this.layout) this.layout.pageMode = mode;
-    this.renderer.resize();
-    this.clampPan();
-    this.renderer.setZoom(this.zoomLevel, this.panX, this.panY);
-    const wanted = this.scaleFor();
-    if (changed || wanted !== this.scale) {
-      this.paintSpread().then(() => { if (changed) this.announce(); });
-    } else {
-      this.refreshTextLayer();
+    if (this.disposed || !this.renderer) return Promise.resolve();
+    if (this.busy) {
+      this.pendingResize = true;
+      return Promise.resolve();
     }
+    const directionChanged = this.pendingDirection !== null;
+    const modeChanged = this.syncViewport();
+    if (modeChanged || directionChanged || this.pendingRefresh || !this.sameRasterTarget(this.rasterTargetFor())) {
+      return this.paintSpread().then(() => { if (modeChanged && !this.disposed) this.announce(); });
+    }
+    return this.refreshTextLayer();
   }
 
   /** Re-fit the camera or the layout, and redraw at the right scale for this screen. */
@@ -948,7 +1132,7 @@ export class ZayaBook {
       isBusy: () => this.busy,
       direction: () => this.direction,
       onTap: (forward) => { if (forward) this.next(); else this.prev(); },
-      onDragStart: (forward) => this.beginDragTurn(forward),
+      onDragStart: (forward) => this.beginDragTurn(forward, this.gestures.drag?.id),
       onDragMove: (progress) => this.moveDragTurn(progress),
       onDragEnd: (progress, velocity) => this.endDragTurn(progress, velocity),
       onPan: (dx, dy) => this.pan(dx, dy),
@@ -960,6 +1144,14 @@ export class ZayaBook {
       onOrbit: (dx, dy) => this.tiltBy(dx, dy),
       onOrbitReset: () => this.resetTilt(),
     });
+    this.onCancelPointer = (event) => {
+      const drag = this.dragTurn;
+      if (!drag || drag.pointerId !== event.pointerId || this.gestures.drag?.id !== event.pointerId) return;
+      drag.cancelled = true;
+      if (event.type === "lostpointercapture") this.gestures.endDrag(null);
+    };
+    this.stage.addEventListener("pointercancel", this.onCancelPointer, true);
+    this.stage.addEventListener("lostpointercapture", this.onCancelPointer, true);
   }
 
   /* ---- search hooks ---------------------------------------------------------------------- */
@@ -974,8 +1166,8 @@ export class ZayaBook {
 
   /** Throw the rendered pages away and draw the spread again. */
   refreshVisiblePages() {
-    this.cache.invalidate();
-    return this.paintSpread();
+    this.pendingRefresh = true;
+    return this.busy ? Promise.resolve() : this.paintSpread();
   }
 
   /* ---- teardown -------------------------------------------------------------------------- */
@@ -983,12 +1175,18 @@ export class ZayaBook {
   dispose() {
     if (this.disposed) return;
     this.disposed = true;
-    cancelIdle(this.idleHandle);
-    clearTimeout(this.resharpenTimer);
+    this.openController.abort();
+    if (this.textFrame !== null) cancelAnimationFrame(this.textFrame);
+    this.stopPrerender();
+    this.stopResharpen();
     document.removeEventListener("fullscreenchange", this.onFullscreenChange);
     if (this.resizeObserver) this.resizeObserver.disconnect();
     else window.removeEventListener("resize", this.onResize);
     if (this.gestures) this.gestures.dispose();
+    if (this.onCancelPointer) {
+      this.stage.removeEventListener("pointercancel", this.onCancelPointer, true);
+      this.stage.removeEventListener("lostpointercapture", this.onCancelPointer, true);
+    }
     this.gestures = null;
     if (this.text) this.text.dispose();
     this.text = null;
@@ -996,9 +1194,13 @@ export class ZayaBook {
     this.renderer = null;
     this.sound.dispose();
     this.cache.clear();
+    this.pendingTextures.clear();
+    this.displayedCanvases = null;
+    this.displayedPages.clear();
+    this.dragTurn = null;
     this.thumbnails.clear();
     if (this.pdfDocument) {
-      try { this.pdfDocument.destroy(); } catch (err) { /* already gone */ }
+      this.pdfDocument.loadingTask.destroy().catch(() => {});
       this.pdfDocument = null;
     }
     if (this.stage.parentNode) this.stage.parentNode.removeChild(this.stage);

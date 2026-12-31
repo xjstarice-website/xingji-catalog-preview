@@ -45,6 +45,8 @@ export class CssRenderer {
     this.spread.appendChild(this.right);
     this.stage.appendChild(this.spread);
     this.sheet = null;
+    this.dragFrame = null;
+    this.motion = null;
 
     this.setBackground(book.options.backgroundColor);
   }
@@ -60,15 +62,21 @@ export class CssRenderer {
 
   /** Put a rendered canvas inside a page element, replacing whatever was there. */
   static fill(host, canvas) {
-    host.textContent = "";
-    if (!canvas) { host.hidden = true; return; }
-    host.hidden = false;
-    canvas.className = "zn-canvas";
-    host.appendChild(canvas);
+    if (host.firstChild !== canvas) {
+      if (canvas) {
+        canvas.className = "zn-canvas";
+        host.replaceChildren(canvas);
+      } else host.replaceChildren();
+    }
+    if (host.hidden !== !canvas) host.hidden = !canvas;
   }
 
   showSpread(leftCanvas, rightCanvas, single) {
-    this.single = !!single;
+    this.destroySheet();
+    this.placeSpread(leftCanvas, rightCanvas, single);
+  }
+
+  placeSpread(leftCanvas, rightCanvas, single) {
     if (single) {
       CssRenderer.fill(this.left, leftCanvas || rightCanvas);
       CssRenderer.fill(this.right, null);
@@ -77,24 +85,24 @@ export class CssRenderer {
       CssRenderer.fill(this.right, rightCanvas);
     }
     this.frame++;
-    this.layout();
   }
 
   /** Size the spread to fit the stage, respecting the padding options. */
-  resize() {
+  resize(width = this.stage.clientWidth, height = this.stage.clientHeight) {
     if (this.disposed) return;
-    this.layout();
+    this.layout(Math.max(1, width), Math.max(1, height));
   }
 
-  layout() {
-    const width = Math.max(1, this.stage.clientWidth);
-    const height = Math.max(1, this.stage.clientHeight);
+  layout(width, height) {
     const options = this.book.options;
     const padTop = Math.max(0, options.paddingTop || 0);
     const padBottom = Math.max(0, options.paddingBottom || 0);
     const usable = Math.max(1, height - padTop - padBottom);
 
     const single = this.book.pageMode === "single";
+    const key = `${width}|${height}|${padTop}|${padBottom}|${single}|${this.pageW}|${this.pageH}`;
+    if (this.layoutKey === key) return;
+    this.layoutKey = key;
     const across = single ? 1 : 2;
     const margin = 0.94;
     const scale = Math.min((width * margin) / (across * this.pageW), (usable * margin) / this.pageH);
@@ -126,7 +134,9 @@ export class CssRenderer {
    * @param {number} y pan, CSS pixels
    */
   setZoom(level, x, y) {
-    this.zoom = { level: level || 1, x: x || 0, y: y || 0 };
+    const next = { level: level || 1, x: x || 0, y: y || 0 };
+    if (next.level === this.zoom.level && next.x === this.zoom.x && next.y === this.zoom.y) return;
+    this.zoom = next;
     this.applyZoom();
   }
 
@@ -193,43 +203,42 @@ export class CssRenderer {
 
   /* ---- the sheet in flight ------------------------------------------------------------------ */
 
-  makeSheet(frontCanvas, backCanvas, side) {
+  makeSheet(spec) {
     this.destroySheet();
     const sheet = element("zn-sheet");
     const front = element("zn-face zn-face-front");
     const back = element("zn-face zn-face-back");
-    CssRenderer.fill(front, frontCanvas);
-    CssRenderer.fill(back, backCanvas);
+    if (spec.front) CssRenderer.fill(front, spec.front);
+    if (spec.back) CssRenderer.fill(back, spec.back);
     sheet.appendChild(front);
     sheet.appendChild(back);
     this.spread.appendChild(sheet);
     this.sheet = sheet;
-    this.sheetSide = side;
+    this.sheetSide = spec.side;
+    this.sheetSingle = spec.single;
+    this.sheetProgress = null;
     this.placeSheet();
     return sheet;
   }
 
   placeSheet() {
-    const single = this.book.pageMode === "single";
+    const single = this.sheetSingle;
     const w = this.pageWidthPx || 0;
     this.sheet.style.width = `${w}px`;
     this.sheet.style.height = `${this.pageHeightPx || 0}px`;
-    if (this.sheetSide > 0 || single) {
-      this.sheet.style.left = single ? "0px" : `${w}px`;
-      this.sheet.style.transformOrigin = "left center";
-    } else {
-      this.sheet.style.left = "0px";
-      this.sheet.style.transformOrigin = "right center";
-    }
+    this.sheet.style.left = !single && this.sheetSide > 0 ? `${w}px` : "0px";
+    this.sheet.style.transformOrigin = this.sheetSide > 0 ? "left center" : "right center";
   }
 
   destroySheet() {
+    this.cancelDragFrame();
     if (this.sheet && this.sheet.parentNode) this.sheet.parentNode.removeChild(this.sheet);
     this.sheet = null;
   }
 
   applyTurn(progress) {
-    if (!this.sheet) return;
+    if (!this.sheet || this.sheetProgress === progress) return;
+    this.sheetProgress = progress;
     const degrees = -180 * progress * (this.sheetSide > 0 ? 1 : -1);
     this.sheet.style.transform = `rotateY(${degrees}deg)`;
     this.frame++;
@@ -237,13 +246,25 @@ export class CssRenderer {
 
   /** Build the sheet and hold it at `progress`, for a drag that will move it by hand. */
   beginTurn(spec, progress) {
-    this.makeSheet(spec.front, spec.back, spec.side);
+    this.placeSpread(spec.left, spec.right, spec.single);
+    this.makeSheet(spec);
     this.applyTurn(progress || 0);
   }
 
   /** Move the sheet a drag is holding. */
   updateTurn(progress) {
-    this.applyTurn(Math.max(0, Math.min(1, progress)));
+    if (!this.sheet) return;
+    this.held = Math.max(0, Math.min(1, progress));
+    if (this.dragFrame !== null) return;
+    this.dragFrame = requestAnimationFrame(() => {
+      this.dragFrame = null;
+      this.applyTurn(this.held);
+    });
+  }
+
+  cancelDragFrame() {
+    if (this.dragFrame !== null) cancelAnimationFrame(this.dragFrame);
+    this.dragFrame = null;
   }
 
   /**
@@ -256,31 +277,31 @@ export class CssRenderer {
 
   /** @returns {Promise<{frames:number, ms:number}>} */
   animateTurn(spec) {
-    this.makeSheet(spec.front, spec.back, spec.side);
     const from = spec.backwards ? 1 : 0;
     const to = spec.backwards ? 0 : 1;
-    this.applyTurn(from);
+    this.beginTurn(spec, from);
     return this.run(from, to, spec.duration);
   }
 
   run(from, to, ms) {
+    this.cancelDragFrame();
     const duration = Math.max(0, ms || 0);
-    const started = performance.now();
-    let frames = 0;
+    if (!duration || from === to) return Promise.resolve({ frames: 0, ms: 0 });
     return new Promise((resolve) => {
+      const motion = { handle: null, started: performance.now(), frames: 0, resolve };
       const step = () => {
-        if (this.disposed) return resolve({ frames, ms: 0 });
-        const elapsed = performance.now() - started;
-        const t = duration <= 0 ? 1 : Math.min(1, elapsed / duration);
+        const elapsed = performance.now() - motion.started;
+        const t = Math.min(1, elapsed / duration);
         this.applyTurn(from + (to - from) * easeInOutCubic(t));
-        frames++;
-        if (t < 1) requestAnimationFrame(step);
+        motion.frames++;
+        if (t < 1) motion.handle = requestAnimationFrame(step);
         else {
-          this.destroySheet();
-          resolve({ frames, ms: performance.now() - started });
+          this.motion = null;
+          resolve({ frames: motion.frames, ms: elapsed });
         }
       };
-      requestAnimationFrame(step);
+      this.motion = motion;
+      motion.handle = requestAnimationFrame(step);
     });
   }
 
@@ -290,6 +311,11 @@ export class CssRenderer {
 
   dispose() {
     this.disposed = true;
+    if (this.motion) {
+      cancelAnimationFrame(this.motion.handle);
+      this.motion.resolve({ frames: this.motion.frames, ms: 0 });
+      this.motion = null;
+    }
     this.destroySheet();
     if (this.spread.parentNode) this.spread.parentNode.removeChild(this.spread);
   }

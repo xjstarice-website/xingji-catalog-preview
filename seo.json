@@ -1,0 +1,30 @@
+{
+  "schemaVersion": 1,
+  "edition": "catalog",
+  "base": "/xingji-catalog-preview/",
+  "robots": "noindex,follow",
+  "document": {
+    "id": "xingji-2025-en",
+    "version": "53237d99",
+    "language": "en",
+    "pdfPages": 25
+  },
+  "pages": {
+    "zh": {
+      "lang": "zh-CN",
+      "path": "/xingji-catalog-preview/",
+      "href": "https://xjstarice-website.github.io/xingji-catalog-preview/",
+      "title": "星冀 2025 制冰机画册 | Zaya 阅读器",
+      "description": "在线翻阅星冀 2025 英文产品画册，查看制冰机型号、规格表与尺寸图。支持放大、书签和本地批注。",
+      "canonical": null
+    },
+    "en": {
+      "lang": "en",
+      "path": "/xingji-catalog-preview/en/",
+      "href": "https://xjstarice-website.github.io/xingji-catalog-preview/en/",
+      "title": "Xingji Ice Maker Catalog 2025 | Zaya Reader",
+      "description": "Browse the 2025 Xingji ice maker catalog in English. View models, specifications and dimension drawings, zoom into details and save notes locally.",
+      "canonical": null
+    }
+  }
+}

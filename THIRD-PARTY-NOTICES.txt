@@ -6,6 +6,29 @@ Zaya Astro Reader
 请随发布包保留本文件、下列许可文件以及各文件中的原始声明。各项许可仅适用于
 相应材料，不构成对整站、示例文档或所有嵌入组件的授权或合规结论。
 
+Tailwind CSS 4.3.5（构建生成的外壳工具样式，不含 Preflight）
+MIT License
+
+Copyright (c) Tailwind Labs, Inc.
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
 1. 浏览器端 JavaScript / Client-side JavaScript
 ================================================
 
@@ -175,7 +198,7 @@ SOFTWARE.
 Zaya 阅读引擎 (zaya/engine-next/，JavaScript 和 CSS)
   zaya/LICENSE — The MIT License (MIT)
   Copyright (c) 2024 ibra-kdbra
-  来源：Zaya 7.5.2，随附引擎文件与下列提交逐文件核对一致。
+  来源：Zaya 7.5.2；本原型在此基础上调整了装订映射、栅格化与翻页渲染。
   https://github.com/ibra-kdbra/Zaya/tree/b21380f07c686b5bc9b4273fb222360305324f37
   不应将该许可推及独立的 vendor 组件或阅读器加载的文档。
 
@@ -186,7 +209,14 @@ Zaya 阅读引擎 (zaya/engine-next/，JavaScript 和 CSS)
   Copyright 2019 IBM Corp. All rights reserved.
   SIL Open Font License 1.1，完整文本见 zaya/vendor/fonts/plex/LICENSE.txt。
 
-PDF.js 4.10.38 (zaya/vendor/pdfjs/pdf.min.mjs 和 pdf.worker.min.mjs)
+PDF.js 6.5.438 (zaya/runtime/pdfjs-6.5.438/，默认主模块、解析 Worker、绘制 Worker)
+  npm pdfjs-dist 6.5.438，https://github.com/mozilla/pdf.js/releases/tag/v6.5.438
+  原样分发的模块保留原始声明。Apache-2.0 许可见同目录 LICENSE；
+  CMaps、标准字体、ICC 配置、JBIG2、OpenJPEG、QCMS 等随附材料的许可及
+  声明分别见同目录 cmaps/、standard_fonts/、iccs/、wasm/ 下的 LICENSE*。
+  pdf-raster 和原生 PDFium 仅用于离线生成授权画册的预览图，不随网页交付。
+
+PDF.js 4.10.38 (兼容回退，zaya/vendor/pdfjs/pdf.min.mjs 和 pdf.worker.min.mjs)
   zaya/vendor/pdfjs/LICENSE — Apache License, Version 2.0
   Copyright 2024 Mozilla Foundation
   两个模块均含上游声明。再分发时请保留这些声明和许可；若修改文件，应显著

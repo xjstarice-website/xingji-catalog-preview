@@ -8,12 +8,65 @@
  * The engine never talks to pdf.js anywhere else.
  */
 
-import * as pdfjsLib from "../vendor/pdfjs/pdf.min.mjs";
+const runtime = new URL("../runtime/pdfjs-6.5.438/", import.meta.url);
+const pdfjsLib = await import(new URL("build/pdf.min.mjs", runtime).href)
+  .catch(() => import("../vendor/pdfjs/pdf.min.mjs"));
+const modern = pdfjsLib.version === "6.5.438";
+const PDFJS_DIR = modern ? runtime.href : new URL("../vendor/pdfjs/", import.meta.url).href;
+pdfjsLib.GlobalWorkerOptions.workerSrc = PDFJS_DIR + (modern ? "build/pdf.worker.min.mjs" : "pdf.worker.min.mjs");
+if (modern) pdfjsLib.GlobalWorkerOptions.rendererSrc = PDFJS_DIR + "build/pdf.renderer.min.mjs";
 
-/** Vendor directory, resolved from this module's own URL so the tree can move as a unit. */
-const PDFJS_DIR = new URL("../vendor/pdfjs/", import.meta.url).href;
+const PDF_POINTS_PER_INCH = 72;
+const MAX_RASTER_DPR = 3;
+const MAX_RASTER_ZOOM = 4;
+const DEFAULT_OVERSAMPLE = 1.2;
+const MAX_OVERSAMPLE = 1.25;
+const MAX_RASTER_EDGE = 4096;
+const MAX_RASTER_PIXELS = 8_000_000;
 
-pdfjsLib.GlobalWorkerOptions.workerSrc = PDFJS_DIR + "pdf.worker.min.mjs";
+/** @typedef {number|{dpi: number}|{cssWidth: number, cssHeight: number, zoom?: number, dpr?: number, oversample?: number}} RasterTarget */
+
+function positive(value, name) {
+  if (!Number.isFinite(value) || value <= 0) throw new RangeError(`engine-next: invalid raster ${name}`);
+  return value;
+}
+
+function pixelLength(value) {
+  return Math.max(1, Math.ceil(Math.min(value, MAX_RASTER_EDGE) * (1 - Number.EPSILON)));
+}
+
+function rasterRequest(target) {
+  if (typeof target === "number") return { scale: positive(target, "scale") };
+  if (target?.dpi !== undefined) return { scale: positive(target.dpi, "dpi") / PDF_POINTS_PER_INCH };
+  const { cssWidth, cssHeight, zoom = 1, dpr = 1, oversample = DEFAULT_OVERSAMPLE } = target || {};
+  const sampling = Math.max(1, Math.min(positive(oversample, "oversample"), MAX_OVERSAMPLE));
+  const density = Math.min(positive(zoom, "zoom"), MAX_RASTER_ZOOM)
+    * Math.min(positive(dpr, "dpr"), MAX_RASTER_DPR) * sampling;
+  return {
+    width: pixelLength(positive(cssWidth, "cssWidth") * density),
+    height: pixelLength(positive(cssHeight, "cssHeight") * density),
+  };
+}
+
+function rasterPlan(pdfPage, target, half) {
+  const source = pdfPage.getViewport({ scale: 1 });
+  const split = half === "left" || half === "right";
+  const leafWidth = positive(source.width, "source width") / (split ? 2 : 1);
+  const leafHeight = positive(source.height, "source height");
+  const request = rasterRequest(target);
+  const wanted = request.scale ?? Math.min(request.width / leafWidth, request.height / leafHeight);
+  const edgeScale = MAX_RASTER_EDGE / Math.max(leafWidth, leafHeight);
+  const roundingAllowance = 2 * MAX_RASTER_EDGE;
+  const pixelScale = Math.sqrt(MAX_RASTER_PIXELS - roundingAllowance) / Math.sqrt(leafWidth) / Math.sqrt(leafHeight);
+  const viewport = pdfPage.getViewport({ scale: Math.min(wanted, edgeScale, pixelScale) });
+  const width = viewport.width / (split ? 2 : 1);
+  return {
+    viewport,
+    width: pixelLength(width),
+    height: pixelLength(viewport.height),
+    offsetX: half === "right" ? width : 0,
+  };
+}
 
 /** Where a document may come from. */
 function sourceToParameters(source) {
@@ -38,66 +91,97 @@ export async function loadDocument(source, opts = {}) {
     const buffer = await params.blob.arrayBuffer();
     params = { data: new Uint8Array(buffer) };
   }
+  opts.signal?.throwIfAborted();
   const task = pdfjsLib.getDocument({
     ...params,
     cMapUrl: PDFJS_DIR + "cmaps/",
     cMapPacked: true,
     standardFontDataUrl: PDFJS_DIR + "standard_fonts/",
+    ...(modern ? { wasmUrl: PDFJS_DIR + "wasm/", iccUrl: PDFJS_DIR + "iccs/" } : {}),
     // The site runs under a Content-Security-Policy without 'unsafe-eval'.
     isEvalSupported: false,
   });
   if (opts.onProgress) {
     task.onProgress = ({ loaded, total }) => opts.onProgress(loaded, total || 0);
   }
-  return task.promise;
+  const cancel = () => task.destroy().catch(() => {});
+  opts.signal?.addEventListener("abort", cancel, { once: true });
+  try {
+    return await task.promise;
+  } catch (error) {
+    if (!opts.signal?.aborted) cancel();
+    throw error;
+  } finally {
+    opts.signal?.removeEventListener("abort", cancel);
+  }
 }
 
 /**
- * Rasterise one PDF page.
+ * Rasterise one PDF page or a single paper leaf of a spread. The paint hook sees the
+ * full scaled viewport in page coordinates, even when the backing canvas holds only a leaf.
  *
- * The page is always rendered whole, so the viewport handed to `paint` maps
- * `convertToPdfPoint` for the entire page; only afterwards is a half cut out, for documents
- * whose pages already hold two book pages.
+ * A numeric target is the legacy PDF.js scale. A DPI target is independent of display size;
+ * a CSS box is the available space for one leaf at fit, before zoom and DPR. CSS targets
+ * oversample 1.2× by default; pass oversample: 1 to request exactly the projected density.
+ * All targets retain the source aspect ratio and are bounded by the canvas edge and area limits.
  *
  * @param {object} pdfPage a pdf.js page proxy
- * @param {number} scale   CSS-pixels per PDF point
+ * @param {RasterTarget} target
  * @param {{half?: 'left'|'right'|null,
  *          background?: string,
+ *          signal?: AbortSignal,
  *          paint?: (ctx: CanvasRenderingContext2D, viewport: object, pdfPage: number) => void}} [opts]
  * @returns {Promise<HTMLCanvasElement>}
  */
-export async function renderPage(pdfPage, scale, opts = {}) {
-  const viewport = pdfPage.getViewport({ scale });
+export async function renderPage(pdfPage, target, opts = {}) {
+  const { signal } = opts;
+  signal?.throwIfAborted();
+  const { viewport, width, height, offsetX } = rasterPlan(pdfPage, target, opts.half);
   const canvas = document.createElement("canvas");
-  canvas.width = Math.max(1, Math.ceil(viewport.width));
-  canvas.height = Math.max(1, Math.ceil(viewport.height));
-  const ctx = canvas.getContext("2d", { alpha: false });
-  ctx.fillStyle = opts.background || "#ffffff";
-  ctx.fillRect(0, 0, canvas.width, canvas.height);
-  await pdfPage.render({ canvasContext: ctx, viewport }).promise;
-
-  if (typeof opts.paint === "function") {
-    ctx.save();
+  let task;
+  const cancel = () => task.cancel();
+  try {
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext("2d", { alpha: false });
+    if (!ctx) throw new Error("engine-next: could not allocate page canvas");
+    const params = {
+      viewport,
+      background: opts.background || "#ffffff",
+      transform: offsetX ? [1, 0, 0, 1, -offsetX, 0] : undefined,
+    };
+    task = pdfPage.render(modern ? { ...params, canvas } : { ...params, canvasContext: ctx });
+    signal?.addEventListener("abort", cancel, { once: true });
+    if (signal?.aborted) cancel();
     try {
-      opts.paint(ctx, viewport, pdfPage.pageNumber);
-    } catch (err) {
-      // A painter that throws must not cost the reader the page.
-      console.warn("engine-next: paintPage failed", err);
+      await task.promise;
+    } catch (error) {
+      if (!task.isWorkerRendering || signal?.aborted || error.name === "RenderingCancelledException") throw error;
+      task = pdfPage.render({ ...params, canvasContext: ctx });
+      await task.promise;
     }
-    ctx.restore();
+    signal?.throwIfAborted();
+
+    if (typeof opts.paint === "function") {
+      ctx.save();
+      try {
+        if (offsetX) ctx.translate(-offsetX, 0);
+        opts.paint(ctx, viewport, pdfPage.pageNumber);
+      } catch (err) {
+        console.warn("engine-next: paintPage failed", err);
+      } finally {
+        ctx.restore();
+      }
+    }
+    signal?.throwIfAborted();
+    return canvas;
+  } catch (err) {
+    canvas.width = canvas.height = 0;
+    signal?.throwIfAborted();
+    throw err;
+  } finally {
+    signal?.removeEventListener("abort", cancel);
   }
-
-  if (opts.half !== "left" && opts.half !== "right") return canvas;
-
-  const halfWidth = Math.max(1, Math.round(canvas.width / 2));
-  const cut = document.createElement("canvas");
-  cut.width = halfWidth;
-  cut.height = canvas.height;
-  const cutCtx = cut.getContext("2d", { alpha: false });
-  cutCtx.drawImage(canvas, opts.half === "left" ? 0 : canvas.width - halfWidth, 0, halfWidth, canvas.height,
-    0, 0, halfWidth, canvas.height);
-  canvas.width = canvas.height = 0; // free the full-page bitmap
-  return cut;
 }
 
 /**
@@ -117,8 +201,14 @@ export class PageCache {
     this.pinned = new Set();
   }
 
-  static key(pdfPageNumber, scale, half, generation) {
-    return `${pdfPageNumber}|${Math.round(scale * 100)}|${half || "-"}|${generation}`;
+  static key(pdfPageNumber, target, half, generation) {
+    let resolution;
+    if (typeof target === "number") resolution = Math.round(target * 100);
+    else {
+      const request = rasterRequest(target);
+      resolution = request.scale !== undefined ? `dpi:${request.scale}` : `${request.width}x${request.height}`;
+    }
+    return `${pdfPageNumber}|${resolution}|${half || "-"}|${generation}`;
   }
 
   /** Everything rendered so far is stale (the painted search query changed). */
@@ -148,16 +238,22 @@ export class PageCache {
   set(key, canvas) {
     const cost = canvas.width * canvas.height;
     if (cost > this.budget) return canvas; // too big to keep; hand it back uncached
-    this.entries.set(key, canvas);
-    this.pixels += cost;
-    while (this.pixels > this.budget && this.entries.size > 1) {
+    const previous = this.get(key);
+    if (previous === canvas) return canvas;
+    if (previous) {
+      this.entries.delete(key);
+      this.pixels -= previous.width * previous.height;
+    }
+    while (this.pixels + cost > this.budget) {
       const oldest = this.evictable();
-      if (!oldest) break;                    // everything left is on screen: keep it and stop
+      if (oldest === null) return canvas;
       const victim = this.entries.get(oldest);
       this.entries.delete(oldest);
       this.pixels -= victim.width * victim.height;
       victim.width = victim.height = 0;
     }
+    this.entries.set(key, canvas);
+    this.pixels += cost;
     return canvas;
   }
 

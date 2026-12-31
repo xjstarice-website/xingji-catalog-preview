@@ -1,1 +1,0 @@
-{let e=document.createElement(`link`);e.rel=`preconnect`,e.href=new URL(`https://media.star-ice.com/catalogs/xingji-catalog-2025-full-53237d99.pdf`).origin,document.head.append(e)}
